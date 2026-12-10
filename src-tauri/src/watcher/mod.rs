@@ -1,5 +1,7 @@
 pub mod notify_strategy;
 pub mod offset;
+mod opencode_pending;
+mod opencode_sessions;
 pub mod polling_strategy;
 pub mod sqlite_strategy;
 mod startup;
@@ -7,7 +9,7 @@ mod startup;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
     Arc, Mutex,
 };
 use std::thread;
@@ -66,14 +68,20 @@ pub struct WatcherConfig {
 /// 行为解析运行时，只在正常监听阶段使用
 #[derive(Clone)]
 pub struct BehaviorRuntime {
-    pub enabled: Arc<AtomicBool>,
+    pub enabled: Arc<AtomicI64>,
     pub dispatcher: Arc<BehaviorDispatcher>,
 }
 
 impl BehaviorRuntime {
     /// 判断当前是否允许执行行为解析 fan-out
     pub fn is_enabled(&self) -> bool {
-        self.enabled.load(Ordering::Acquire)
+        self.enabled_since().is_some()
+    }
+
+    /** 返回本次打开提醒的时间，防止轮询补弹关闭期间的事件 */
+    pub fn enabled_since(&self) -> Option<i64> {
+        let since = self.enabled.load(Ordering::Acquire);
+        (since > 0).then_some(since)
     }
 }
 
@@ -158,6 +166,7 @@ impl WatcherEngine {
                 &db_path,
                 &known_offsets,
                 behavior.as_ref(),
+                scheduler.opencode_v2.take(),
             );
         });
 
@@ -377,6 +386,7 @@ fn cold_start_file_source(
 }
 
 /// 启动持续监听（各策略，根据 watch_mode 决定）
+#[allow(clippy::too_many_arguments)]
 fn start_watchers(
     agents: &[Box<dyn AgentPipeline>],
     write_tx: &Sender<WriteRequest>,
@@ -385,6 +395,7 @@ fn start_watchers(
     local_db_path: &std::path::Path,
     known_offsets: &std::collections::HashMap<String, u64>,
     behavior: Option<&BehaviorRuntime>,
+    opencode_v2: Option<opencode_sessions::Sessions>,
 ) {
     let mut workers = Vec::new();
     // 分组
@@ -405,6 +416,28 @@ fn start_watchers(
     let is_realtime = config.watch_mode == "realtime";
     let poll_secs = config.polling_interval_secs;
     let keep_days = config.keep_days;
+    let live_since = chrono::Utc::now().timestamp_millis();
+    let interval = if is_realtime {
+        1
+    } else {
+        u64::from(poll_secs.max(1))
+    };
+    if let Some(source) = opencode_v2 {
+        let tx = write_tx.clone();
+        let flag = stop_flag.clone();
+        let runtime = behavior.cloned();
+        workers.push(thread::spawn(move || {
+            source.run(tx, flag, runtime, Duration::from_secs(interval), live_since);
+        }));
+    }
+    if agents.iter().any(|agent| agent.agent_name() == "opencode") {
+        if let Some(runtime) = behavior.cloned() {
+            let flag = stop_flag.clone();
+            workers.push(thread::spawn(move || {
+                opencode_pending::run(flag, runtime, interval)
+            }));
+        }
+    }
 
     // JSONL 文件：realtime 用 notify，polling 用定时轮询
     if !jsonl_agents.is_empty() {

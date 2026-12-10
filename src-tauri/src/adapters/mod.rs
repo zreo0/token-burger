@@ -3,6 +3,7 @@ pub mod codex;
 pub mod gemini_cli;
 pub mod mimocode;
 pub mod opencode;
+pub(crate) mod opencode_v2;
 
 use std::path::{Path, PathBuf};
 

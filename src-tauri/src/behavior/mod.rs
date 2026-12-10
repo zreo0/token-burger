@@ -11,7 +11,10 @@ pub enum AgentBehaviorKind {
     TurnStarted,
     PermissionRequested,
     PermissionResolved,
+    QuestionRequested,
+    QuestionResolved,
     RunCompleted,
+    RunFailed,
     RunAborted,
     ToolError,
 }
@@ -87,7 +90,7 @@ impl From<AgentBehaviorEvent> for BehaviorTip {
     fn from(event: AgentBehaviorEvent) -> Self {
         let auto_hide_ms = match event.kind {
             AgentBehaviorKind::RunCompleted | AgentBehaviorKind::RunAborted => Some(5_000),
-            AgentBehaviorKind::ToolError => Some(8_000),
+            AgentBehaviorKind::RunFailed | AgentBehaviorKind::ToolError => Some(8_000),
             _ => None,
         };
 
@@ -114,6 +117,16 @@ pub fn behavior_key(
     turn_id: Option<&str>,
     call_id: Option<&str>,
 ) -> String {
+    // 提问和 OpenCode 授权按请求 ID 去重，不依赖轮次 ID
+    let turn_id = match (agent_name, kind) {
+        (
+            "opencode",
+            AgentBehaviorKind::PermissionRequested | AgentBehaviorKind::PermissionResolved,
+        )
+        | (_, AgentBehaviorKind::QuestionRequested | AgentBehaviorKind::QuestionResolved) => None,
+        _ => turn_id,
+    };
+
     format!(
         "{}:{}:{}:{}:{}",
         agent_name,
@@ -129,7 +142,10 @@ fn kind_key(kind: &AgentBehaviorKind) -> &'static str {
         AgentBehaviorKind::TurnStarted => "turn_started",
         AgentBehaviorKind::PermissionRequested => "permission_requested",
         AgentBehaviorKind::PermissionResolved => "permission_resolved",
+        AgentBehaviorKind::QuestionRequested => "question_requested",
+        AgentBehaviorKind::QuestionResolved => "question_resolved",
         AgentBehaviorKind::RunCompleted => "run_completed",
+        AgentBehaviorKind::RunFailed => "run_failed",
         AgentBehaviorKind::RunAborted => "run_aborted",
         AgentBehaviorKind::ToolError => "tool_error",
     }
@@ -140,7 +156,10 @@ fn event_title(kind: &AgentBehaviorKind) -> &'static str {
         AgentBehaviorKind::TurnStarted => "New turn started",
         AgentBehaviorKind::PermissionRequested => "Permission needed",
         AgentBehaviorKind::PermissionResolved => "Permission handled",
+        AgentBehaviorKind::QuestionRequested => "Answer needed",
+        AgentBehaviorKind::QuestionResolved => "Question handled",
         AgentBehaviorKind::RunCompleted => "Run completed",
+        AgentBehaviorKind::RunFailed => "Run failed",
         AgentBehaviorKind::RunAborted => "Run stopped",
         AgentBehaviorKind::ToolError => "Tool error",
     }

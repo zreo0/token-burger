@@ -8,20 +8,24 @@ import {
     localizedTipTitle,
     shouldAutoHide,
 } from '../index';
+import en from '../../../i18n/locales/en.json';
+import zhCN from '../../../i18n/locales/zh-CN.json';
 import type { BehaviorTip } from '../../../types';
 
-const translations: Record<string, string> = {
-    'behaviorTip.title.permission_requested': '需要你确认',
-    'behaviorTip.title.run_completed': '运行完成',
-    'behaviorTip.summary.codexPermissionRequested': 'Codex 正在等待权限确认',
-    'behaviorTip.summary.codexRunAbortedWithReason': 'Codex 停止了当前轮次：{{reason}}',
-    'behaviorTip.summary.mimocodeRunCompleted': 'MiMoCode 完成了当前轮次',
-};
+/**
+ * 用指定语言的真实提醒文案模拟页面翻译函数
+ */
+function makeTranslator({ title, summary }: typeof en.behaviorTip): TFunction {
+    const sections: Record<string, Record<string, string>> = { title, summary };
+    return ((key: string, options?: { defaultValue?: string; reason?: string }) => {
+        const [, section, name] = key.split('.');
+        const value = sections[section]?.[name] ?? options?.defaultValue ?? key;
+        return options?.reason ? value.replace('{{reason}}', options.reason) : value;
+    }) as TFunction;
+}
 
-const t = ((key: string, options?: { defaultValue?: string; reason?: string }) => {
-    const value = translations[key] ?? options?.defaultValue ?? key;
-    return options?.reason ? value.replace('{{reason}}', options.reason) : value;
-}) as TFunction;
+const t = makeTranslator(zhCN.behaviorTip);
+const translateEn = makeTranslator(en.behaviorTip);
 
 function makeTip(overrides: Partial<BehaviorTip> = {}): BehaviorTip {
     return {
@@ -53,7 +57,10 @@ describe('BehaviorTip helpers', () => {
 
     it('按事件类型映射视觉状态', () => {
         expect(kindClass('permission_requested')).toBe('permission');
+        expect(kindClass('question_requested')).toBe('permission');
+        expect(kindClass('question_resolved')).toBe('neutral');
         expect(kindClass('run_completed')).toBe('success');
+        expect(kindClass('run_failed')).toBe('warning');
         expect(kindClass('run_aborted')).toBe('warning');
         expect(kindClass('tool_error')).toBe('warning');
     });
@@ -69,6 +76,20 @@ describe('BehaviorTip helpers', () => {
 
         expect(localizedTipTitle(t, tip)).toBe('需要你确认');
         expect(localizedTipSummary(t, tip)).toBe('Codex 正在等待权限确认');
+    });
+
+    it.each([
+        ['run_failed', 'Run failed', '运行失败', 'OpenCode failed the current turn', 'OpenCode 的当前轮次运行失败'],
+        ['run_aborted', 'Run stopped', '运行已停止', 'OpenCode stopped the current turn', 'OpenCode 停止了当前轮次'],
+        ['permission_requested', 'Permission needed', '需要你确认', 'OpenCode is waiting for permission', 'OpenCode 正在等待权限确认'],
+        ['question_requested', 'Answer needed', '需要你回答', 'OpenCode is waiting for an answer', 'OpenCode 正在等待回答'],
+    ] as const)('本地化 OpenCode %s 的标题和摘要', (kind, titleEn, titleZh, summary, summaryZh) => {
+        const tip = makeTip({ agent_name: 'opencode', kind, title: 'Fallback title', summary });
+
+        expect(localizedTipTitle(translateEn, tip)).toBe(titleEn);
+        expect(localizedTipTitle(t, tip)).toBe(titleZh);
+        expect(localizedTipSummary(translateEn, tip)).toBe(summary);
+        expect(localizedTipSummary(t, tip)).toBe(summaryZh);
     });
 
     it('保留未知动态摘要，避免误翻', () => {

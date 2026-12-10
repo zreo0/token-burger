@@ -59,7 +59,7 @@
         "themeVivid": "明亮",
         "watchMode": "监控模式",
         "runAlerts": "运行提醒",
-        "runAlertsHint": "开启后会在需要你关注的时候蹦蹦蹦出来",
+        "runAlertsHint": "运行结束，或 Agent 等待授权或回答时显示提醒",
         "realtime": "实时",
         "polling": "轮询",
         "keepDays": "数据保留",
@@ -187,7 +187,10 @@
             "turn_started": "新轮次已开始",
             "permission_requested": "需要你确认",
             "permission_resolved": "权限已处理",
+            "question_requested": "需要你回答",
+            "question_resolved": "问题已处理",
             "run_completed": "运行完成",
+            "run_failed": "运行失败",
             "run_aborted": "运行已停止",
             "tool_error": "工具出错"
         },
@@ -198,7 +201,11 @@
             "codexRunCompleted": "Codex 完成了当前轮次",
             "codexRunAborted": "Codex 停止了当前轮次",
             "codexRunAbortedWithReason": "Codex 停止了当前轮次：{{reason}}",
+            "opencodePermissionRequested": "OpenCode 正在等待权限确认",
+            "opencodeQuestionRequested": "OpenCode 正在等待回答",
             "opencodeRunCompleted": "OpenCode 完成了当前轮次",
+            "opencodeRunFailed": "OpenCode 的当前轮次运行失败",
+            "opencodeRunAborted": "OpenCode 停止了当前轮次",
             "mimocodeRunCompleted": "MiMoCode 完成了当前轮次"
         }
     }

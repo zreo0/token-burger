@@ -749,7 +749,7 @@ fn write_sqlite_cursors(
     insert_logs_and_update_sqlite_cursors(write_tx, Vec::new(), cursors)
 }
 
-fn insert_logs_and_update_sqlite_cursors(
+pub(super) fn insert_logs_and_update_sqlite_cursors(
     write_tx: &Sender<WriteRequest>,
     logs: Vec<crate::adapters::TokenLog>,
     cursors: Vec<ExternalSqliteCursor>,

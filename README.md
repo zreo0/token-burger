@@ -52,7 +52,7 @@
 
 - Claude Code
 - Codex
-- OpenCode
+- OpenCode V1、V2
 - MiMoCode
 
 运行提醒默认关闭，可以在设置里的「运行提醒」页签手动启用。它只是轻量提示，不会代替你处理权限，也不会对 Agent 执行任何操作。

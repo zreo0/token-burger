@@ -59,7 +59,7 @@
         "themeVivid": "Vivid",
         "watchMode": "Watch Mode",
         "runAlerts": "Run Alerts",
-        "runAlertsHint": "When enabled, it pops up when something needs your attention",
+        "runAlertsHint": "Show alerts when a run ends or an agent needs permission or an answer",
         "realtime": "Realtime",
         "polling": "Polling",
         "keepDays": "Keep data for",
@@ -187,7 +187,10 @@
             "turn_started": "New turn started",
             "permission_requested": "Permission needed",
             "permission_resolved": "Permission handled",
+            "question_requested": "Answer needed",
+            "question_resolved": "Question handled",
             "run_completed": "Run completed",
+            "run_failed": "Run failed",
             "run_aborted": "Run stopped",
             "tool_error": "Tool error"
         },
@@ -198,7 +201,11 @@
             "codexRunCompleted": "Codex finished the current turn",
             "codexRunAborted": "Codex stopped the current turn",
             "codexRunAbortedWithReason": "Codex stopped the current turn: {{reason}}",
+            "opencodePermissionRequested": "OpenCode is waiting for permission",
+            "opencodeQuestionRequested": "OpenCode is waiting for an answer",
             "opencodeRunCompleted": "OpenCode finished the current turn",
+            "opencodeRunFailed": "OpenCode failed the current turn",
+            "opencodeRunAborted": "OpenCode stopped the current turn",
             "mimocodeRunCompleted": "MiMoCode finished the current turn"
         }
     }

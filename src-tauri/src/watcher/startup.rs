@@ -34,6 +34,8 @@ pub(super) struct StartupScheduler<'a> {
     pending: VecDeque<String>,
     sqlite: Vec<(usize, StartupSqlite)>,
     sqlite_index: usize,
+    pub(super) opencode_v2: Option<super::opencode_sessions::Sessions>,
+    v2_history: VecDeque<String>,
     known: HashMap<String, u64>,
     models: HashMap<String, String>,
     live_interval: Duration,
@@ -84,6 +86,8 @@ impl<'a> StartupScheduler<'a> {
             pending: VecDeque::new(),
             sqlite: Vec::new(),
             sqlite_index: 0,
+            opencode_v2: None,
+            v2_history: VecDeque::new(),
             known,
             models: HashMap::new(),
             live_interval: Duration::from_secs(if config.watch_mode == "realtime" {
@@ -100,6 +104,23 @@ impl<'a> StartupScheduler<'a> {
             },
         };
         result.discover(true);
+        if agents.iter().any(|agent| agent.agent_name() == "opencode") {
+            if let Some(path) = crate::adapters::opencode::v2_database_path() {
+                match super::opencode_sessions::Sessions::new(path, db_path, config.keep_days) {
+                    Ok(source) => {
+                        match source.changes() {
+                            Ok(ids) => {
+                                result.progress.total += ids.len() as u32;
+                                result.v2_history = ids.into();
+                            }
+                            Err(error) => result.record_error(error.to_string()),
+                        }
+                        result.opencode_v2 = Some(source);
+                    }
+                    Err(error) => result.record_error(error.to_string()),
+                }
+            }
+        }
         for (index, agent) in agents.iter().enumerate() {
             if let DataSource::Sqlite { db_path: path } = agent.data_source() {
                 if !path.exists() {
@@ -175,6 +196,16 @@ impl<'a> StartupScheduler<'a> {
     pub(super) fn step(&mut self) -> bool {
         if self.recent_more || self.last_live.elapsed() >= self.live_interval {
             self.poll_live();
+        }
+        if let Some(id) = self.v2_history.pop_front() {
+            self.progress.agent = "opencode".into();
+            if let Some(source) = &mut self.opencode_v2 {
+                if let Err(error) = source.sync(&id, self.tx, None, 0) {
+                    self.record_error(error.to_string());
+                }
+            }
+            self.progress.completed += 1;
+            return true;
         }
         if let Some(path) = self.pending.pop_front() {
             let file = &self.files[&path];

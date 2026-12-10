@@ -10,6 +10,22 @@ use crate::behavior;
 
 pub struct OpenCodeAdapter;
 
+/** 独立标识 V2 会话断点，不复用 V1 消息表的时间水位 */
+pub(crate) const V2_SOURCE_PREFIX: &str = "sqlite:opencode-v2:";
+
+/** 返回本地 V2 数据库位置；内存数据库不能从其他进程读取 */
+pub(crate) fn v2_database_path() -> Option<PathBuf> {
+    let name = std::env::var_os("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into());
+    if name == ":memory:" {
+        return None;
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".local/share")))?;
+    Some(data.join("opencode").join(name))
+}
+
 impl AgentSource for OpenCodeAdapter {
     fn agent_name(&self) -> &str {
         "opencode"
@@ -17,7 +33,17 @@ impl AgentSource for OpenCodeAdapter {
 
     fn data_source(&self) -> DataSource {
         let db_path = get_opencode_db_path();
-        if db_path.exists() {
+        // 仅有 V2 投影的库没有 V1 的 message 表，旧 JSON 仍需按原路径读取
+        if db_path.exists()
+            && crate::db::open_readonly(&db_path)
+                .and_then(|conn| {
+                    conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message')",
+                [], |row| row.get::<_, bool>(0),
+            )
+                })
+                .unwrap_or(true)
+        {
             DataSource::Sqlite { db_path }
         } else {
             // fallback 到旧版 JSON
@@ -105,6 +131,9 @@ impl AgentSource for OpenCodeAdapter {
 
 impl TokenExtractor for OpenCodeAdapter {
     fn extract_tokens(&self, batch: &AgentDataBatch) -> TokenExtraction {
+        if batch.source_key().starts_with(V2_SOURCE_PREFIX) {
+            return super::opencode_v2::extract_tokens(batch);
+        }
         match batch {
             AgentDataBatch::JsonDocument { content, .. }
             | AgentDataBatch::JsonlIncrement { content, .. } => {
@@ -127,6 +156,9 @@ impl TokenExtractor for OpenCodeAdapter {
 
 impl BehaviorExtractor for OpenCodeAdapter {
     fn extract_behavior(&self, batch: &AgentDataBatch) -> Vec<crate::behavior::AgentBehaviorEvent> {
+        if batch.source_key().starts_with(V2_SOURCE_PREFIX) {
+            return super::opencode_v2::extract_behavior(batch);
+        }
         let AgentDataBatch::SqliteRows { rows, .. } = batch else {
             return Vec::new();
         };

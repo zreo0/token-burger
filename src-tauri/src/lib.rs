@@ -300,7 +300,13 @@ pub fn run() {
             let cold_start_complete = Arc::new(AtomicBool::new(false));
             let cold_start_progress =
                 Arc::new(std::sync::Mutex::new(types::ColdStartProgress::default()));
-            let behavior_tips_enabled = Arc::new(AtomicBool::new(behavior_tips_enabled));
+            let behavior_tips_enabled = Arc::new(std::sync::atomic::AtomicI64::new(
+                if behavior_tips_enabled {
+                    chrono::Utc::now().timestamp_millis()
+                } else {
+                    0
+                },
+            ));
             let behavior = Arc::new(behavior::dispatcher::BehaviorDispatcher::new(
                 app.handle().clone(),
             ));

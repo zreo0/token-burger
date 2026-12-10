@@ -18,7 +18,11 @@ const SUMMARY_KEYS: Record<string, string> = {
     'codex:Permission request was handled': 'behaviorTip.summary.codexPermissionResolved',
     'codex:Codex finished the current turn': 'behaviorTip.summary.codexRunCompleted',
     'codex:Codex stopped the current turn': 'behaviorTip.summary.codexRunAborted',
+    'opencode:OpenCode is waiting for permission': 'behaviorTip.summary.opencodePermissionRequested',
+    'opencode:OpenCode is waiting for an answer': 'behaviorTip.summary.opencodeQuestionRequested',
     'opencode:OpenCode finished the current turn': 'behaviorTip.summary.opencodeRunCompleted',
+    'opencode:OpenCode failed the current turn': 'behaviorTip.summary.opencodeRunFailed',
+    'opencode:OpenCode stopped the current turn': 'behaviorTip.summary.opencodeRunAborted',
     'mimocode:MiMoCode finished the current turn': 'behaviorTip.summary.mimocodeRunCompleted',
 };
 
@@ -55,9 +59,9 @@ export function agentIcon(agentName: string): string | null {
 }
 
 export function kindClass(kind: BehaviorTipPayload['kind']): string {
-    if (kind === 'permission_requested') return 'permission';
+    if (kind === 'permission_requested' || kind === 'question_requested') return 'permission';
     if (kind === 'run_completed') return 'success';
-    if (kind === 'run_aborted' || kind === 'tool_error') return 'warning';
+    if (kind === 'run_failed' || kind === 'run_aborted' || kind === 'tool_error') return 'warning';
     return 'neutral';
 }
 

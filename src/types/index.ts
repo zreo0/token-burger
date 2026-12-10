@@ -78,7 +78,10 @@ export type AgentBehaviorKind =
     | 'turn_started'
     | 'permission_requested'
     | 'permission_resolved'
+    | 'question_requested'
+    | 'question_resolved'
     | 'run_completed'
+    | 'run_failed'
     | 'run_aborted'
     | 'tool_error';
 

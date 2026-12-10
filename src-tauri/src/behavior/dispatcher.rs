@@ -24,20 +24,25 @@ impl BehaviorQueue {
     pub fn handle_event(&mut self, event: AgentBehaviorEvent) -> Option<BehaviorTip> {
         match event.kind {
             AgentBehaviorKind::TurnStarted => {
-                self.remove_session(&event.agent_name, &event.session_id);
+                self.remove_turn(&event);
             }
             AgentBehaviorKind::PermissionResolved => {
-                self.remove_permission(&event);
+                self.remove_request(&event, AgentBehaviorKind::PermissionRequested);
+            }
+            AgentBehaviorKind::QuestionResolved => {
+                self.remove_request(&event, AgentBehaviorKind::QuestionRequested);
             }
             AgentBehaviorKind::RunCompleted => {
                 self.remove_turn(&event);
                 self.upsert_pending_completion(event.into());
             }
-            AgentBehaviorKind::RunAborted => {
+            AgentBehaviorKind::RunFailed | AgentBehaviorKind::RunAborted => {
                 self.remove_turn(&event);
                 self.upsert_tip(event.into());
             }
-            AgentBehaviorKind::PermissionRequested | AgentBehaviorKind::ToolError => {
+            AgentBehaviorKind::PermissionRequested
+            | AgentBehaviorKind::QuestionRequested
+            | AgentBehaviorKind::ToolError => {
                 self.upsert_tip(event.into());
             }
         }
@@ -144,45 +149,56 @@ impl BehaviorQueue {
         }
     }
 
-    fn remove_session(&mut self, agent_name: &str, session_id: &str) {
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|tip| tip.agent_name == agent_name && tip.session_id == session_id)
-        {
-            self.current = self.queue.pop_front();
-        }
-
-        self.queue
-            .retain(|tip| !(tip.agent_name == agent_name && tip.session_id == session_id));
-        self.pending_completions
-            .retain(|tip| !(tip.agent_name == agent_name && tip.session_id == session_id));
-    }
-
+    /// 清理轮次变化后不再有效的提醒
     fn remove_turn(&mut self, event: &AgentBehaviorEvent) {
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|tip| same_turn(tip, event))
-        {
-            self.current = self.queue.pop_front();
-        }
+        // 仅 V2 数据库轮次事件按会话清理，V1 完成提醒各自确认
+        let is_opencode_v2 = event.agent_name == "opencode"
+            && event
+                .turn_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("opencode-v2:"));
 
-        self.queue.retain(|tip| !same_turn(tip, event));
-        self.pending_completions
-            .retain(|tip| !same_turn(tip, event));
+        self.remove_matching(|tip| {
+            if tip.agent_name != event.agent_name || tip.session_id != event.session_id {
+                return false;
+            }
+
+            if is_opencode_v2 {
+                return match tip.kind {
+                    AgentBehaviorKind::RunCompleted => true,
+                    AgentBehaviorKind::PermissionRequested
+                    | AgentBehaviorKind::QuestionRequested => {
+                        // API 快照独立于 DB 轮次事件，由快照撤销或断线时发出的 resolved 清理
+                        tip.turn_id.is_some() || tip.call_id.is_none()
+                    }
+                    _ => false,
+                };
+            }
+
+            event.kind == AgentBehaviorKind::TurnStarted
+                || event.turn_id.is_none()
+                || tip.turn_id == event.turn_id
+        });
     }
 
-    fn remove_permission(&mut self, event: &AgentBehaviorEvent) {
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|tip| same_permission(tip, event))
-        {
+    /// 按 Agent、会话、请求类型和请求 ID 移除已处理的提醒
+    fn remove_request(&mut self, event: &AgentBehaviorEvent, request_kind: AgentBehaviorKind) {
+        self.remove_matching(|tip| {
+            tip.agent_name == event.agent_name
+                && tip.session_id == event.session_id
+                && tip.kind == request_kind
+                && tip.call_id.is_some()
+                && tip.call_id == event.call_id
+        });
+    }
+
+    /// 先移除队列中过期的提醒，再补上下一条有效提醒
+    fn remove_matching(&mut self, matches: impl Fn(&BehaviorTip) -> bool) {
+        self.queue.retain(|tip| !matches(tip));
+        self.pending_completions.retain(|tip| !matches(tip));
+        if self.current.as_ref().is_some_and(matches) {
             self.current = self.queue.pop_front();
         }
-
-        self.queue.retain(|tip| !same_permission(tip, event));
     }
 }
 
@@ -353,22 +369,6 @@ impl BehaviorDispatcher {
     }
 }
 
-fn same_turn(tip: &BehaviorTip, event: &AgentBehaviorEvent) -> bool {
-    if tip.agent_name != event.agent_name || tip.session_id != event.session_id {
-        return false;
-    }
-
-    event.turn_id.is_none() || tip.turn_id == event.turn_id
-}
-
-fn same_permission(tip: &BehaviorTip, event: &AgentBehaviorEvent) -> bool {
-    if tip.agent_name != event.agent_name || tip.session_id != event.session_id {
-        return false;
-    }
-
-    tip.call_id.is_some() && tip.call_id == event.call_id
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +385,24 @@ mod tests {
             kind,
             "2026-06-01T10:00:00Z",
             turn_id.map(ToString::to_string),
+            call_id.map(ToString::to_string),
+            "summary",
+        )
+    }
+
+    /// 构造带 V2 数据库事件 ID 或无轮次 ID 的 OpenCode 提醒事件
+    fn opencode_event(
+        kind: AgentBehaviorKind,
+        session_id: &str,
+        event_id: Option<&str>,
+        call_id: Option<&str>,
+    ) -> AgentBehaviorEvent {
+        AgentBehaviorEvent::new(
+            "opencode",
+            session_id,
+            kind,
+            "2026-06-01T10:00:00Z",
+            event_id.map(|id| format!("opencode-v2:{id}")),
             call_id.map(ToString::to_string),
             "summary",
         )
@@ -449,6 +467,12 @@ mod tests {
             "session-1",
             Some("turn-1"),
             Some("call-1"),
+        ));
+        queue.handle_event(event(
+            AgentBehaviorKind::PermissionRequested,
+            "session-1",
+            None,
+            Some("call-without-turn"),
         ));
         queue.handle_event(event(
             AgentBehaviorKind::PermissionRequested,
@@ -571,5 +595,207 @@ mod tests {
 
         assert!(queue.current().is_none());
         assert_eq!(queue.pending_completion_count(), 0);
+    }
+
+    /// 同会话的 V1 完成提醒并存，重收同一轮只替换该轮提醒
+    #[test]
+    fn opencode_v1_completions_are_independent_by_turn() {
+        let mut queue = BehaviorQueue::default();
+        let [first, second] = ["message-1", "message-2"].map(|id| {
+            AgentBehaviorEvent::new(
+                "opencode",
+                "session-1",
+                AgentBehaviorKind::RunCompleted,
+                "2026-06-01T10:00:00Z",
+                Some(id.to_string()),
+                None,
+                "summary",
+            )
+        });
+
+        queue.handle_event(first.clone());
+        queue.handle_event(second.clone());
+        assert_eq!(queue.pending_completion_count(), 2);
+        let current = queue.confirm_pending_completion(&first.key).unwrap();
+        assert_eq!(current.key, first.key);
+
+        assert!(queue.handle_event(first.clone()).is_none());
+        assert_eq!(queue.pending_completion_count(), 2);
+        let current = queue.confirm_pending_completion(&second.key).unwrap();
+        assert_eq!(current.key, second.key);
+        queue.confirm_pending_completion(&first.key);
+        assert_eq!(queue.close_current().unwrap().key, first.key);
+        assert!(queue.close_current().is_none());
+    }
+
+    /// 授权和提问不共用请求身份，回复只消除对应的等待提醒
+    #[test]
+    fn opencode_resolution_targets_request_type_call_and_session() {
+        use AgentBehaviorKind::*;
+
+        let mut queue = BehaviorQueue::default();
+        let permission = opencode_event(PermissionRequested, "session-1", None, Some("call-1"));
+        let question = opencode_event(QuestionRequested, "session-1", None, Some("call-1"));
+        let duplicate = opencode_event(
+            QuestionRequested,
+            "session-1",
+            Some("event-id"),
+            Some("call-1"),
+        );
+        let other_call = opencode_event(QuestionRequested, "session-1", None, Some("call-2"));
+        let other_session = opencode_event(QuestionRequested, "session-2", None, Some("call-2"));
+        assert_ne!(permission.key, question.key);
+        assert_eq!(question.key, duplicate.key);
+
+        for request in [
+            permission,
+            question.clone(),
+            duplicate,
+            other_call,
+            other_session.clone(),
+        ] {
+            queue.handle_event(request);
+        }
+        assert_eq!(queue.queue.len(), 3);
+
+        let current = queue
+            .handle_event(opencode_event(
+                PermissionResolved,
+                "session-1",
+                None,
+                Some("call-1"),
+            ))
+            .unwrap();
+        assert_eq!(current.key, question.key);
+        assert_eq!(current.auto_hide_ms, None);
+
+        queue.handle_event(opencode_event(
+            QuestionResolved,
+            "session-1",
+            None,
+            Some("call-2"),
+        ));
+        let current = queue
+            .handle_event(opencode_event(
+                QuestionResolved,
+                "session-1",
+                None,
+                Some("call-1"),
+            ))
+            .unwrap();
+        assert_eq!(current.key, other_session.key);
+        assert!(queue.close_current().is_none());
+    }
+
+    /// DB 轮次事件清理旧完成和轮次请求，不撤销更早到达的 API 快照
+    #[test]
+    fn opencode_db_turn_boundaries_keep_api_waits_and_clear_stale_tips() {
+        use AgentBehaviorKind::*;
+
+        for kind in [TurnStarted, RunCompleted, RunFailed, RunAborted] {
+            for confirmed in [false, true] {
+                let mut queue = BehaviorQueue::default();
+                let previous = opencode_event(RunCompleted, "session-1", Some("previous"), None);
+                queue.handle_event(previous.clone());
+                queue.handle_event(opencode_event(
+                    PermissionRequested,
+                    "session-1",
+                    Some("previous-turn"),
+                    Some("turn-permission"),
+                ));
+                queue.handle_event(opencode_event(
+                    QuestionRequested,
+                    "session-1",
+                    Some("previous-turn"),
+                    Some("turn-question"),
+                ));
+                let api_permission =
+                    opencode_event(PermissionRequested, "session-1", None, Some("permission"));
+                let api_question =
+                    opencode_event(QuestionRequested, "session-1", None, Some("question"));
+                queue.handle_event(api_permission.clone());
+                queue.handle_event(api_question.clone());
+                if confirmed {
+                    queue.confirm_pending_completion(&previous.key);
+                }
+                let other_session =
+                    opencode_event(PermissionRequested, "session-2", None, Some("permission"));
+                queue.handle_event(other_session.clone());
+
+                let boundary = opencode_event(kind.clone(), "session-1", Some("boundary"), None);
+                let current = queue.handle_event(boundary.clone()).unwrap();
+                assert_eq!(current.key, api_permission.key);
+
+                queue.confirm_pending_completion(&previous.key);
+                if kind == RunCompleted {
+                    queue.confirm_pending_completion(&boundary.key);
+                }
+
+                let current = queue
+                    .handle_event(opencode_event(
+                        PermissionResolved,
+                        "session-1",
+                        None,
+                        Some("permission"),
+                    ))
+                    .unwrap();
+                assert_eq!(current.key, api_question.key);
+                let current = queue
+                    .handle_event(opencode_event(
+                        QuestionResolved,
+                        "session-1",
+                        None,
+                        Some("question"),
+                    ))
+                    .unwrap();
+                assert_eq!(current.key, other_session.key);
+
+                let next = queue.close_current();
+                if kind == TurnStarted {
+                    assert!(next.is_none());
+                } else {
+                    assert_eq!(next.unwrap().key, boundary.key);
+                }
+                assert!(queue.close_current().is_none());
+                assert_eq!(queue.pending_completion_count(), 0);
+            }
+        }
+    }
+
+    /// API 等待中的两轮失败各自排队，按旧 key 关闭不会误伤新失败
+    #[test]
+    fn opencode_failures_from_distinct_events_keep_distinct_tips() {
+        use AgentBehaviorKind::*;
+
+        let mut queue = BehaviorQueue::default();
+        let waiting = opencode_event(QuestionRequested, "session-1", None, Some("question"));
+        let first = opencode_event(RunFailed, "session-1", Some("failure-1"), None);
+        let second = opencode_event(RunFailed, "session-1", Some("failure-2"), None);
+        assert_ne!(first.key, second.key);
+
+        queue.handle_event(waiting.clone());
+        queue.handle_event(first.clone());
+        queue.handle_event(opencode_event(
+            TurnStarted,
+            "session-1",
+            Some("new-turn"),
+            None,
+        ));
+        let current = queue.handle_event(second.clone()).unwrap();
+        assert_eq!(current.key, waiting.key);
+
+        let current = queue
+            .handle_event(opencode_event(
+                QuestionResolved,
+                "session-1",
+                None,
+                Some("question"),
+            ))
+            .unwrap();
+        assert_eq!(current.key, first.key);
+        assert!(current.auto_hide_ms.is_some());
+
+        assert_eq!(queue.close_key(&first.key).unwrap().key, second.key);
+        assert_eq!(queue.close_key(&first.key).unwrap().key, second.key);
     }
 }

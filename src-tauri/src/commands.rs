@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
     mpsc::{self, Receiver, Sender},
     Arc, Mutex, RwLock,
 };
@@ -44,7 +44,7 @@ pub struct AppState {
     pub cold_start_complete: Arc<AtomicBool>,
     pub cold_start_progress: Arc<Mutex<crate::types::ColdStartProgress>>,
     pub behavior: Arc<BehaviorDispatcher>,
-    pub behavior_tips_enabled: Arc<AtomicBool>,
+    pub behavior_tips_enabled: Arc<AtomicI64>,
 }
 
 /// 启动模型价格后台新鲜度检查
@@ -486,30 +486,34 @@ pub fn get_agent_list(state: State<AppState>) -> Result<Vec<AgentInfo>, String> 
     let enabled = db::queries::get_enabled_agents(&conn);
 
     let all = adapters::all_agents();
-    let agents =
-        all.iter()
-            .map(|a| {
-                let name = a.agent_name().to_string();
-                // 检查数据源路径/目录/数据库是否存在（而非已有日志文件）
-                let available = match a.data_source() {
-                    adapters::DataSource::Jsonl { paths }
-                    | adapters::DataSource::Json { paths } => paths.iter().any(|p| p.exists()),
-                    adapters::DataSource::Sqlite { db_path } => db_path.exists(),
-                };
-                let source_type = match a.data_source() {
-                    adapters::DataSource::Jsonl { .. } => "jsonl",
-                    adapters::DataSource::Json { .. } => "json",
-                    adapters::DataSource::Sqlite { .. } => "sqlite",
+    let agents = all
+        .iter()
+        .map(|a| {
+            let name = a.agent_name().to_string();
+            // 检查数据源路径/目录/数据库是否存在（而非已有日志文件）
+            let has_v2_db = name == "opencode"
+                && adapters::opencode::v2_database_path().is_some_and(|path| path.is_file());
+            let (available, source_type) = if has_v2_db {
+                (true, "sqlite")
+            } else {
+                match a.data_source() {
+                    adapters::DataSource::Jsonl { paths } => {
+                        (paths.iter().any(|p| p.exists()), "jsonl")
+                    }
+                    adapters::DataSource::Json { paths } => {
+                        (paths.iter().any(|p| p.exists()), "json")
+                    }
+                    adapters::DataSource::Sqlite { db_path } => (db_path.exists(), "sqlite"),
                 }
-                .to_string();
-                AgentInfo {
-                    enabled: enabled.contains(&name),
-                    name,
-                    available,
-                    source_type,
-                }
-            })
-            .collect();
+            };
+            AgentInfo {
+                enabled: enabled.contains(&name),
+                name,
+                available,
+                source_type: source_type.to_owned(),
+            }
+        })
+        .collect();
     Ok(agents)
 }
 
@@ -617,10 +621,15 @@ pub fn update_settings(
         let enabled = value
             .parse::<bool>()
             .unwrap_or(AppSettings::default().behavior_tips_enabled);
-        state
-            .behavior_tips_enabled
-            .store(enabled, Ordering::Release);
-        if !enabled {
+        if enabled {
+            let _ = state.behavior_tips_enabled.compare_exchange(
+                0,
+                chrono::Utc::now().timestamp_millis(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        } else {
+            state.behavior_tips_enabled.store(0, Ordering::Release);
             state.behavior.clear();
         }
     }
