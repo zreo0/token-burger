@@ -70,6 +70,8 @@ pub struct AppSettings {
     pub language: String,
     pub color_theme: String,
     pub behavior_tips_enabled: bool,
+    /// 菜单栏额度百分比显示：used（已用）或 remaining（剩余）
+    pub menu_bar_quota_mode: String,
 }
 
 impl Default for AppSettings {
@@ -87,6 +89,7 @@ impl Default for AppSettings {
             language: "en".into(),
             color_theme: "warm".into(),
             behavior_tips_enabled: false,
+            menu_bar_quota_mode: "used".into(),
         }
     }
 }
@@ -153,5 +156,6 @@ mod tests {
 
         assert_eq!(settings.keep_days, 90);
         assert!(!settings.behavior_tips_enabled);
+        assert_eq!(settings.menu_bar_quota_mode, "used");
     }
 }
