@@ -1147,6 +1147,14 @@ mod tests {
         set_setting(&conn, "language", "en").unwrap();
         let all = get_all_settings(&conn).unwrap();
         assert_eq!(all.len(), 2);
+
+        // 菜单栏额度显示模式可持久化，缺省由读取方回退到 used
+        assert!(get_setting(&conn, "menu_bar_quota_mode").unwrap().is_none());
+        set_setting(&conn, "menu_bar_quota_mode", "remaining").unwrap();
+        assert_eq!(
+            get_setting(&conn, "menu_bar_quota_mode").unwrap().unwrap(),
+            "remaining"
+        );
     }
 
     #[test]

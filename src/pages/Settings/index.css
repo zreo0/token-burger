@@ -344,6 +344,15 @@
     background: var(--settings-surface);
 }
 
+.settings-container .settings-segments.disabled {
+    opacity: 0.5;
+}
+
+.settings-container .usage-provider-compact-list {
+    border-top: 1px solid var(--settings-line);
+    padding-top: 4px;
+}
+
 .settings-container .segment-btn {
     display: flex;
     align-items: center;
