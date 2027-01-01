@@ -4,6 +4,37 @@ const PROVIDER_ATTACHMENT_SIZE: f64 = 16.0;
 #[cfg(target_os = "macos")]
 const PROVIDER_ATTACHMENT_Y_OFFSET: f64 = -3.4;
 
+/// 菜单栏额度百分比显示模式
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuBarQuotaMode {
+    Used,
+    Remaining,
+}
+
+impl MenuBarQuotaMode {
+    fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("remaining") => Self::Remaining,
+            _ => Self::Used,
+        }
+    }
+}
+
+/// 将设置值规范为 used / remaining，缺省或非法值回退到已用
+pub(crate) fn normalize_menu_bar_quota_mode(value: Option<&str>) -> String {
+    match MenuBarQuotaMode::from_setting(value) {
+        MenuBarQuotaMode::Remaining => "remaining".to_string(),
+        MenuBarQuotaMode::Used => "used".to_string(),
+    }
+}
+
+fn menu_bar_quota_mode(conn: &rusqlite::Connection) -> MenuBarQuotaMode {
+    let value = crate::db::queries::get_setting(conn, "menu_bar_quota_mode")
+        .ok()
+        .flatten();
+    MenuBarQuotaMode::from_setting(value.as_deref())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MenuBarUsageItem {
     provider_id: String,
@@ -22,7 +53,7 @@ pub(crate) fn account_usage_menu_bar_items(conn: &rusqlite::Connection) -> Vec<M
         Err(_) => return Vec::new(),
     };
     let snapshots = crate::account_usage::store::latest_snapshots(conn).unwrap_or_default();
-    build_account_usage_menu_bar_items(&states, &snapshots)
+    build_account_usage_menu_bar_items(&states, &snapshots, menu_bar_quota_mode(conn))
 }
 
 #[cfg(test)]
@@ -30,7 +61,16 @@ pub(crate) fn build_account_usage_percentage_suffix(
     states: &[AccountUsageProviderState],
     snapshots: &[AccountUsageSnapshot],
 ) -> Option<String> {
-    let items = build_account_usage_menu_bar_items(states, snapshots);
+    build_account_usage_percentage_suffix_with_mode(states, snapshots, MenuBarQuotaMode::Used)
+}
+
+#[cfg(test)]
+pub(crate) fn build_account_usage_percentage_suffix_with_mode(
+    states: &[AccountUsageProviderState],
+    snapshots: &[AccountUsageSnapshot],
+    mode: MenuBarQuotaMode,
+) -> Option<String> {
+    let items = build_account_usage_menu_bar_items(states, snapshots, mode);
     if items.is_empty() {
         None
     } else {
@@ -47,6 +87,7 @@ pub(crate) fn build_account_usage_percentage_suffix(
 pub(crate) fn build_account_usage_menu_bar_items(
     states: &[AccountUsageProviderState],
     snapshots: &[AccountUsageSnapshot],
+    mode: MenuBarQuotaMode,
 ) -> Vec<MenuBarUsageItem> {
     states
         .iter()
@@ -54,7 +95,7 @@ pub(crate) fn build_account_usage_menu_bar_items(
         .filter(|state| provider_icon_available(&state.provider_id))
         .map(|state| MenuBarUsageItem {
             provider_id: state.provider_id.clone(),
-            usage_title: provider_usage_title(&state.provider_id, snapshots),
+            usage_title: provider_usage_title(&state.provider_id, snapshots, mode),
         })
         .collect()
 }
@@ -246,9 +287,20 @@ fn provider_icon_bytes(provider_id: &str) -> Option<&'static [u8]> {
     }
 }
 
-fn provider_usage_title(provider_id: &str, snapshots: &[AccountUsageSnapshot]) -> String {
+fn provider_usage_title(
+    provider_id: &str,
+    snapshots: &[AccountUsageSnapshot],
+    mode: MenuBarQuotaMode,
+) -> String {
     best_provider_percentage(provider_id, snapshots)
-        .map(|percentage| format!("{:.0}%", percentage.round()))
+        .map(|used| {
+            let percentage = match mode {
+                MenuBarQuotaMode::Used => used,
+                // 剩余模式展示最受限窗口：100% 减去最高已用百分比
+                MenuBarQuotaMode::Remaining => (100.0 - used).clamp(0.0, 100.0),
+            };
+            format!("{:.0}%", percentage.round())
+        })
         .unwrap_or_else(|| "--%".to_string())
 }
 
@@ -308,13 +360,23 @@ mod tests {
                 {"metric_key":"cursor.product.grok_bot", "label":"Grok Bot", "unit":"percent_share", "scope":"account", "used":90}
             ]
         })).unwrap();
-        assert_eq!(provider_usage_title("cursor", &[snapshot.clone()]), "42%");
+        assert_eq!(
+            provider_usage_title("cursor", &[snapshot.clone()], MenuBarQuotaMode::Used),
+            "42%"
+        );
         snapshot.status = AccountUsageStatus::Stale;
         snapshot.error = Some(crate::account_usage::AccountUsageError::new(
             AccountUsageStatus::AuthRequired,
             "重新授权",
         ));
-        assert_eq!(provider_usage_title("cursor", &[snapshot]), "--%");
+        assert_eq!(
+            provider_usage_title("cursor", &[snapshot.clone()], MenuBarQuotaMode::Used),
+            "--%"
+        );
+        assert_eq!(
+            provider_usage_title("cursor", &[snapshot], MenuBarQuotaMode::Remaining),
+            "--%"
+        );
     }
 
     #[test]
@@ -359,7 +421,182 @@ mod tests {
             ],
         }];
 
-        assert_eq!(provider_usage_title("codex", &snapshots), "42%");
+        assert_eq!(
+            provider_usage_title("codex", &snapshots, MenuBarQuotaMode::Used),
+            "42%"
+        );
+        // 5h 已用 20%、7d 已用 42% 时，剩余模式展示最受限窗口的 58%
+        assert_eq!(
+            provider_usage_title("codex", &snapshots, MenuBarQuotaMode::Remaining),
+            "58%"
+        );
+    }
+
+    #[test]
+    fn test_provider_usage_title_clamps_rounds_and_falls_back() {
+        let make_snapshot = |percentage: Option<f64>| AccountUsageSnapshot {
+            provider_id: "codex".to_string(),
+            account_key: "default".to_string(),
+            account_label: None,
+            plan: None,
+            status: AccountUsageStatus::Ok,
+            source: AccountUsageSource::AuthFile,
+            confidence: AccountUsageConfidence::High,
+            observed_at: "2026-05-16T00:00:00Z".to_string(),
+            period_start: None,
+            period_end: None,
+            reset_at: None,
+            stale: false,
+            error: None,
+            metrics: vec![AccountUsageMetric {
+                metric_key: "codex.primary".to_string(),
+                label: "5h".to_string(),
+                unit: "percent".to_string(),
+                scope: AccountUsageMetricScope::Workspace,
+                used: None,
+                limit: None,
+                remaining: None,
+                percentage,
+                reset_at: None,
+            }],
+        };
+
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(42.4))],
+                MenuBarQuotaMode::Used
+            ),
+            "42%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(42.4))],
+                MenuBarQuotaMode::Remaining
+            ),
+            "58%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(140.0))],
+                MenuBarQuotaMode::Used
+            ),
+            "100%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(140.0))],
+                MenuBarQuotaMode::Remaining
+            ),
+            "0%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(-8.0))],
+                MenuBarQuotaMode::Used
+            ),
+            "0%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(-8.0))],
+                MenuBarQuotaMode::Remaining
+            ),
+            "100%"
+        );
+        assert_eq!(
+            provider_usage_title("codex", &[make_snapshot(None)], MenuBarQuotaMode::Used),
+            "--%"
+        );
+        assert_eq!(
+            provider_usage_title(
+                "codex",
+                &[make_snapshot(Some(f64::NAN))],
+                MenuBarQuotaMode::Remaining
+            ),
+            "--%"
+        );
+        assert_eq!(
+            provider_usage_title("codex", &[], MenuBarQuotaMode::Remaining),
+            "--%"
+        );
+    }
+
+    #[test]
+    fn test_menu_bar_quota_mode_defaults_to_used() {
+        assert_eq!(normalize_menu_bar_quota_mode(None), "used");
+        assert_eq!(normalize_menu_bar_quota_mode(Some("used")), "used");
+        assert_eq!(
+            normalize_menu_bar_quota_mode(Some("remaining")),
+            "remaining"
+        );
+        assert_eq!(normalize_menu_bar_quota_mode(Some("invalid")), "used");
+        assert_eq!(MenuBarQuotaMode::from_setting(None), MenuBarQuotaMode::Used);
+    }
+
+    #[test]
+    fn test_account_usage_menu_bar_items_reads_quota_mode_setting() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::db::SCHEMA_SQL).unwrap();
+        crate::account_usage::store::init_schema(&conn).unwrap();
+        crate::account_usage::store::ensure_provider_state(&conn, "codex", 300).unwrap();
+        crate::account_usage::store::upsert_provider_state(
+            &conn,
+            &AccountUsageProviderState {
+                provider_id: "codex".to_string(),
+                enabled: true,
+                show_in_menu_bar: true,
+                refresh_interval_secs: 300,
+                last_refresh_at: None,
+                retry_after_until: None,
+                credential_ref: None,
+                credential_label: None,
+                auto_discovery_enabled: false,
+            },
+        )
+        .unwrap();
+        crate::account_usage::store::upsert_snapshot(
+            &conn,
+            &AccountUsageSnapshot {
+                provider_id: "codex".to_string(),
+                account_key: "default".to_string(),
+                account_label: None,
+                plan: None,
+                status: AccountUsageStatus::Ok,
+                source: AccountUsageSource::AuthFile,
+                confidence: AccountUsageConfidence::High,
+                observed_at: "2026-05-16T00:00:00Z".to_string(),
+                period_start: None,
+                period_end: None,
+                reset_at: None,
+                stale: false,
+                error: None,
+                metrics: vec![AccountUsageMetric {
+                    metric_key: "codex.primary".to_string(),
+                    label: "5h".to_string(),
+                    unit: "percent".to_string(),
+                    scope: AccountUsageMetricScope::Workspace,
+                    used: Some(20.0),
+                    limit: Some(100.0),
+                    remaining: Some(80.0),
+                    percentage: Some(20.0),
+                    reset_at: None,
+                }],
+            },
+        )
+        .unwrap();
+
+        let used_items = account_usage_menu_bar_items(&conn);
+        assert_eq!(used_items[0].usage_title(), "20%");
+
+        crate::db::queries::set_setting(&conn, "menu_bar_quota_mode", "remaining").unwrap();
+        let remaining_items = account_usage_menu_bar_items(&conn);
+        assert_eq!(remaining_items[0].usage_title(), "80%");
     }
 
     #[test]
@@ -418,6 +655,14 @@ mod tests {
         assert_eq!(
             build_account_usage_percentage_suffix(&states, &snapshots),
             Some("35%".to_string())
+        );
+        assert_eq!(
+            build_account_usage_percentage_suffix_with_mode(
+                &states,
+                &snapshots,
+                MenuBarQuotaMode::Remaining
+            ),
+            Some("65%".to_string())
         );
     }
 

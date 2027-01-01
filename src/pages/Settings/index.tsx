@@ -530,142 +530,179 @@ function Settings() {
                                 </>
                             )}
                             {tab === 'usage' && (
-                                <div className="settings-group usage-provider-compact-list">
-                                    {usageLoading && visibleUsageProviders.length === 0 && <p className="settings-empty" role="status">{t('common.loading')}</p>}
-                                    {!usageLoading && visibleUsageProviders.length === 0 && <div className="settings-feedback">{t('settings.noUsageProviders')} <button type="button" className="mac-btn" onClick={reloadUsage}>{t('common.retry')}</button></div>}
-                                    <div className="usage-provider-compact-header">
-                                        <span>{t('usage.provider', 'Provider')}</span>
-                                        <span>{t('usage.accountUsageShort', 'Usage')}</span>
-                                        <span>{t('usage.menuBarShort', 'Menu bar')}</span>
-                                    </div>
-                                    {visibleUsageProviders.map((provider) => {
-                                        const menuBarAvailable = isMac && provider.enabled && canShowProviderInMenuBar(provider);
-                                        const menuBarHint = !isMac
-                                            ? t('usage.menuBarMacOnly', 'macOS only')
-                                            : provider.enabled
-                                                ? t('usage.menuBarDisplayHint', 'Show the provider icon and usage percent')
-                                                : t('usage.enableProviderFirst', 'Enable account usage first');
-                                        const accountUsageHint = provider.available
-                                            ? t('usage.refreshEvery', { seconds: provider.refresh_interval_secs })
-                                            : provider.capabilities.includes('local_credential_import')
-                                                ? t('usage.localAuthEnableHint', 'Enabling imports your local login and may request system permission')
-                                                : provider.credential_requirements?.length > 0
-                                                    ? t('usage.requiresCredential', 'Requires credential')
-                                                    : t('usage.notDetected', 'Auth file or credential not detected');
-                                        const shouldShowCredentialForm = provider.credential_requirements?.length > 0
-                                            && (!provider.available || provider.id === 'claude-code');
-                                        const usageSnapshot = usageSnapshots.find(snapshot => snapshot.provider_id === provider.id);
-                                        const needsLocalAuth = provider.capabilities.includes('local_credential_import')
-                                            && (!provider.available || needsAccountAuthorization(usageSnapshot));
-                                        const statusKey = provider.enabled && needsLocalAuth
-                                            ? provider.available ? 'usage.authorizationExpired' : 'usage.authorizationNeeded'
-                                            : usageProviderStatusKey(provider);
-
-                                        return (
-                                            <div key={provider.id}>
-                                                <div className={`usage-provider-compact-row ${provider.enabled ? 'enabled' : ''}`}>
-                                                    <div className="usage-provider-identity">
-                                                        <span className={`usage-provider-avatar provider-${provider.id}`} aria-hidden="true">
-                                                            {USAGE_PROVIDER_ICONS[provider.id] ? (
-                                                                <img src={USAGE_PROVIDER_ICONS[provider.id]} alt="" />
-                                                            ) : (
-                                                                provider.display_name.slice(0, 1)
-                                                            )}
-                                                        </span>
-                                                        <div className="usage-provider-title-stack">
-                                                            <div className="usage-provider-title-line">
-                                                                <span className="usage-provider-compact-name">{provider.display_name}</span>
-                                                                <span className={`usage-provider-status-badge ${provider.enabled && !needsLocalAuth ? 'enabled' : ''}`}>
-                                                                    {t(statusKey)}
-                                                                </span>
-                                                            </div>
-                                                            {!provider.available && (
-                                                                <span className="usage-provider-compact-hint">{accountUsageHint}</span>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                    <label className={`usage-provider-switch-cell ${authorizingProviders[provider.id] ? 'disabled' : ''}`} title={accountUsageHint}>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={provider.enabled}
-                                                            disabled={!!authorizingProviders[provider.id]}
-                                                            onChange={(e) => { const enabled = e.target.checked; void runSettingsAction(() => setUsageEnabled(provider.id, enabled)); }}
-                                                            aria-label={`${provider.display_name} ${t('usage.accountUsageShort', 'Usage')}`}
-                                                        />
-                                                        <span className="usage-provider-checkmark" />
-                                                    </label>
-                                                    <label className={`usage-provider-switch-cell ${!menuBarAvailable ? 'disabled' : ''}`} title={menuBarHint}>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={provider.enabled && provider.show_in_menu_bar}
-                                                            disabled={!menuBarAvailable}
-                                                            onChange={(e) => { const visible = e.target.checked; void runSettingsAction(() => setMenuBarVisible(provider.id, visible)); }}
-                                                            aria-label={`${provider.display_name} ${t('usage.menuBarShort', 'Menu bar')}`}
-                                                        />
-                                                        <span className="usage-provider-checkmark" />
-                                                    </label>
+                                <>
+                                    {settings && (
+                                        <div className="settings-group">
+                                            <div className={`setting-row ${!isMac ? 'unavailable' : ''}`}>
+                                                <div className="setting-copy">
+                                                    <span className="setting-label">{t('settings.menuBarQuotaMode')}</span>
+                                                    <span className="setting-hint">
+                                                        {isMac
+                                                            ? t('settings.menuBarQuotaModeHint')
+                                                            : `${t('settings.menuBarQuotaModeHint')} · ${t('usage.menuBarMacOnly')}`}
+                                                    </span>
                                                 </div>
-                                                {provider.enabled && provider.capabilities.includes('local_credential_import') && (
-                                                    <div className="usage-local-authorization">
-                                                        <AccountAuthorization provider={provider}
-                                                            snapshot={usageSnapshot}
-                                                            showConnected />
-                                                    </div>
-                                                )}
-                                                {shouldShowCredentialForm && (
-                                                    <details className="credential-disclosure" open={!provider.available}>
-                                                        <summary>{t('settings.credentials')}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg></summary>
-                                                        <form
-                                                            className="usage-credential-inline-form"
-                                                            onSubmit={(e) => {
-                                                                e.preventDefault();
-                                                                const formData = new FormData(e.currentTarget);
-                                                                const secretRequirement = provider.credential_requirements.find(req => req.secret);
-                                                                if (!secretRequirement) return;
-                                                                const accountRequirement = provider.credential_requirements.find(req => !req.secret);
-                                                                const accountKey = accountRequirement
-                                                                    ? String(formData.get(accountRequirement.key) ?? '').trim()
-                                                                    : undefined;
-                                                                const secret = String(formData.get(secretRequirement.key) ?? '').trim();
-
-                                                                // 多字段 Provider 将公开账号标识复用为 account_key，密钥仍只进入系统凭据存储
-                                                                const form = e.currentTarget;
-                                                                void runSettingsAction(async () => {
-                                                                    await saveCredential(
-                                                                        provider.id,
-                                                                        secretRequirement.key,
-                                                                        secret,
-                                                                        accountKey || secretRequirement.label,
-                                                                        accountKey,
-                                                                    );
-                                                                    form.reset();
-                                                                });
-                                                            }}
-                                                        >
-                                                            <div className="usage-credential-inline-fields">
-                                                                {provider.credential_requirements.map(req => (
-                                                                    <label key={req.key} className="usage-credential-inline-field">
-                                                                        <span>{req.label}</span>
-                                                                        <input
-                                                                            name={req.key}
-                                                                            type={req.secret ? 'password' : 'text'}
-                                                                            placeholder={req.description}
-                                                                            required={req.required}
-                                                                            autoComplete="off"
-                                                                            spellCheck={false}
-                                                                        />
-                                                                    </label>
-                                                                ))}
-                                                            </div>
-                                                            <button type="submit" className="mac-btn">{t('usage.saveCredential', 'Save Credential')}</button>
-                                                            <button type="button" className="mac-btn danger-text" onClick={() => { void runSettingsAction(() => clearCredential(provider.id)); }}>{t('usage.clearCredential', 'Clear')}</button>
-                                                        </form>
-                                                    </details>
-                                                )}
+                                                <div
+                                                    className={`settings-segments ${!isMac ? 'disabled' : ''}`}
+                                                    aria-label={t('settings.menuBarQuotaMode')}
+                                                    title={!isMac ? t('usage.menuBarMacOnly') : t('settings.menuBarQuotaModeHint')}
+                                                >
+                                                    {(['used', 'remaining'] as const).map((mode) => {
+                                                        const selected = (settings.menu_bar_quota_mode === 'remaining' ? 'remaining' : 'used') === mode;
+                                                        return (
+                                                            <button
+                                                                key={mode}
+                                                                type="button"
+                                                                className={`segment-btn ${selected ? 'active' : ''}`}
+                                                                aria-pressed={selected}
+                                                                disabled={!isMac}
+                                                                onClick={() => updateSetting('menu_bar_quota_mode', mode)}
+                                                            >
+                                                                {t(`settings.${mode}`)}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
-                                        );
-                                    })}
-                                </div>
+                                        </div>
+                                    )}
+                                    <div className="settings-group usage-provider-compact-list">
+                                        {usageLoading && visibleUsageProviders.length === 0 && <p className="settings-empty" role="status">{t('common.loading')}</p>}
+                                        {!usageLoading && visibleUsageProviders.length === 0 && <div className="settings-feedback">{t('settings.noUsageProviders')} <button type="button" className="mac-btn" onClick={reloadUsage}>{t('common.retry')}</button></div>}
+                                        <div className="usage-provider-compact-header">
+                                            <span>{t('usage.provider', 'Provider')}</span>
+                                            <span>{t('usage.accountUsageShort', 'Usage')}</span>
+                                            <span>{t('usage.menuBarShort', 'Menu bar')}</span>
+                                        </div>
+                                        {visibleUsageProviders.map((provider) => {
+                                            const menuBarAvailable = isMac && provider.enabled && canShowProviderInMenuBar(provider);
+                                            const menuBarHint = !isMac
+                                                ? t('usage.menuBarMacOnly', 'macOS only')
+                                                : provider.enabled
+                                                    ? t('usage.menuBarDisplayHint', 'Show the provider icon and usage percent')
+                                                    : t('usage.enableProviderFirst', 'Enable account usage first');
+                                            const accountUsageHint = provider.available
+                                                ? t('usage.refreshEvery', { seconds: provider.refresh_interval_secs })
+                                                : provider.capabilities.includes('local_credential_import')
+                                                    ? t('usage.localAuthEnableHint', 'Enabling imports your local login and may request system permission')
+                                                    : provider.credential_requirements?.length > 0
+                                                        ? t('usage.requiresCredential', 'Requires credential')
+                                                        : t('usage.notDetected', 'Auth file or credential not detected');
+                                            const shouldShowCredentialForm = provider.credential_requirements?.length > 0
+                                                && (!provider.available || provider.id === 'claude-code');
+                                            const usageSnapshot = usageSnapshots.find(snapshot => snapshot.provider_id === provider.id);
+                                            const needsLocalAuth = provider.capabilities.includes('local_credential_import')
+                                                && (!provider.available || needsAccountAuthorization(usageSnapshot));
+                                            const statusKey = provider.enabled && needsLocalAuth
+                                                ? provider.available ? 'usage.authorizationExpired' : 'usage.authorizationNeeded'
+                                                : usageProviderStatusKey(provider);
+
+                                            return (
+                                                <div key={provider.id}>
+                                                    <div className={`usage-provider-compact-row ${provider.enabled ? 'enabled' : ''}`}>
+                                                        <div className="usage-provider-identity">
+                                                            <span className={`usage-provider-avatar provider-${provider.id}`} aria-hidden="true">
+                                                                {USAGE_PROVIDER_ICONS[provider.id] ? (
+                                                                    <img src={USAGE_PROVIDER_ICONS[provider.id]} alt="" />
+                                                                ) : (
+                                                                    provider.display_name.slice(0, 1)
+                                                                )}
+                                                            </span>
+                                                            <div className="usage-provider-title-stack">
+                                                                <div className="usage-provider-title-line">
+                                                                    <span className="usage-provider-compact-name">{provider.display_name}</span>
+                                                                    <span className={`usage-provider-status-badge ${provider.enabled && !needsLocalAuth ? 'enabled' : ''}`}>
+                                                                        {t(statusKey)}
+                                                                    </span>
+                                                                </div>
+                                                                {!provider.available && (
+                                                                    <span className="usage-provider-compact-hint">{accountUsageHint}</span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <label className={`usage-provider-switch-cell ${authorizingProviders[provider.id] ? 'disabled' : ''}`} title={accountUsageHint}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={provider.enabled}
+                                                                disabled={!!authorizingProviders[provider.id]}
+                                                                onChange={(e) => { const enabled = e.target.checked; void runSettingsAction(() => setUsageEnabled(provider.id, enabled)); }}
+                                                                aria-label={`${provider.display_name} ${t('usage.accountUsageShort', 'Usage')}`}
+                                                            />
+                                                            <span className="usage-provider-checkmark" />
+                                                        </label>
+                                                        <label className={`usage-provider-switch-cell ${!menuBarAvailable ? 'disabled' : ''}`} title={menuBarHint}>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={provider.enabled && provider.show_in_menu_bar}
+                                                                disabled={!menuBarAvailable}
+                                                                onChange={(e) => { const visible = e.target.checked; void runSettingsAction(() => setMenuBarVisible(provider.id, visible)); }}
+                                                                aria-label={`${provider.display_name} ${t('usage.menuBarShort', 'Menu bar')}`}
+                                                            />
+                                                            <span className="usage-provider-checkmark" />
+                                                        </label>
+                                                    </div>
+                                                    {provider.enabled && provider.capabilities.includes('local_credential_import') && (
+                                                        <div className="usage-local-authorization">
+                                                            <AccountAuthorization provider={provider}
+                                                                snapshot={usageSnapshot}
+                                                                showConnected />
+                                                        </div>
+                                                    )}
+                                                    {shouldShowCredentialForm && (
+                                                        <details className="credential-disclosure" open={!provider.available}>
+                                                            <summary>{t('settings.credentials')}<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg></summary>
+                                                            <form
+                                                                className="usage-credential-inline-form"
+                                                                onSubmit={(e) => {
+                                                                    e.preventDefault();
+                                                                    const formData = new FormData(e.currentTarget);
+                                                                    const secretRequirement = provider.credential_requirements.find(req => req.secret);
+                                                                    if (!secretRequirement) return;
+                                                                    const accountRequirement = provider.credential_requirements.find(req => !req.secret);
+                                                                    const accountKey = accountRequirement
+                                                                        ? String(formData.get(accountRequirement.key) ?? '').trim()
+                                                                        : undefined;
+                                                                    const secret = String(formData.get(secretRequirement.key) ?? '').trim();
+
+                                                                    // 多字段 Provider 将公开账号标识复用为 account_key，密钥仍只进入系统凭据存储
+                                                                    const form = e.currentTarget;
+                                                                    void runSettingsAction(async () => {
+                                                                        await saveCredential(
+                                                                            provider.id,
+                                                                            secretRequirement.key,
+                                                                            secret,
+                                                                            accountKey || secretRequirement.label,
+                                                                            accountKey,
+                                                                        );
+                                                                        form.reset();
+                                                                    });
+                                                                }}
+                                                            >
+                                                                <div className="usage-credential-inline-fields">
+                                                                    {provider.credential_requirements.map(req => (
+                                                                        <label key={req.key} className="usage-credential-inline-field">
+                                                                            <span>{req.label}</span>
+                                                                            <input
+                                                                                name={req.key}
+                                                                                type={req.secret ? 'password' : 'text'}
+                                                                                placeholder={req.description}
+                                                                                required={req.required}
+                                                                                autoComplete="off"
+                                                                                spellCheck={false}
+                                                                            />
+                                                                        </label>
+                                                                    ))}
+                                                                </div>
+                                                                <button type="submit" className="mac-btn">{t('usage.saveCredential', 'Save Credential')}</button>
+                                                                <button type="button" className="mac-btn danger-text" onClick={() => { void runSettingsAction(() => clearCredential(provider.id)); }}>{t('usage.clearCredential', 'Clear')}</button>
+                                                            </form>
+                                                        </details>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </>
                             )}
                             {tab === 'about' && (
                                 <>

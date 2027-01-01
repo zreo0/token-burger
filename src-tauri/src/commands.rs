@@ -584,6 +584,11 @@ pub fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
         .unwrap_or(None)
         .and_then(|v| v.parse().ok())
         .unwrap_or(defaults.behavior_tips_enabled);
+    let menu_bar_quota_mode = crate::tray_usage::normalize_menu_bar_quota_mode(
+        db::queries::get_setting(&conn, "menu_bar_quota_mode")
+            .unwrap_or(None)
+            .as_deref(),
+    );
 
     Ok(AppSettings {
         enabled_agents,
@@ -593,6 +598,7 @@ pub fn get_settings(state: State<AppState>) -> Result<AppSettings, String> {
         language,
         color_theme,
         behavior_tips_enabled,
+        menu_bar_quota_mode,
     })
 }
 
@@ -611,6 +617,11 @@ pub fn update_settings(
         update_tray_menu_language(&app, &value)?;
         sync_account_usage_tray_items(&app);
         let _ = app.emit("settings-language-changed", &value);
+    }
+
+    // 菜单栏额度显示模式切换后立即刷新托盘标题
+    if key == "menu_bar_quota_mode" {
+        sync_account_usage_tray_items(&app);
     }
 
     if key == "color_theme" {

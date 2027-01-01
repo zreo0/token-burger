@@ -66,6 +66,7 @@ export interface AppSettings {
     language: string;
     color_theme: string;
     behavior_tips_enabled: boolean;
+    menu_bar_quota_mode: string;
 }
 
 // 当前运行平台
