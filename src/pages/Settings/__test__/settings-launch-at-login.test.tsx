@@ -100,14 +100,14 @@ describe('Settings 开机启动', () => {
         });
     });
 
-    it('默认关闭，并展示开机启动说明', async () => {
+    it('默认关闭，并以单行标签展示开机启动开关', async () => {
         const renderer = await renderSettings();
         const toggle = launchToggle(renderer);
+        const markup = JSON.stringify(renderer.toJSON());
 
         expect(toggle.props.checked).toBe(false);
-        expect(renderer.root.findAllByProps({ className: 'setting-hint' }).some((node) => (
-            node.children.includes('settings.launchAtLoginHint')
-        ))).toBe(true);
+        expect(markup).toContain('settings.launchAtLogin');
+        expect(markup).not.toContain('settings.launchAtLoginHint');
         expect(invoke).toHaveBeenCalledWith('get_launch_at_login');
     });
 

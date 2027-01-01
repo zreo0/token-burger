@@ -59,7 +59,6 @@
         "themeVivid": "Vivid",
         "watchMode": "Watch Mode",
         "launchAtLogin": "Launch at Login",
-        "launchAtLoginHint": "Start TokenBurger automatically when you log in, matching System Settings",
         "menuBarQuotaMode": "Menu bar quota",
         "menuBarQuotaModeHint": "Only affects the quota percentage shown in the menu bar",
         "used": "Used",

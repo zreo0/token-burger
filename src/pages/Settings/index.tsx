@@ -413,10 +413,7 @@ function Settings() {
                                         </div>
                                     </div>
                                     <div className="setting-row">
-                                        <div className="setting-copy">
-                                            <span className="setting-label">{t('settings.launchAtLogin')}</span>
-                                            <span className="setting-hint">{t('settings.launchAtLoginHint')}</span>
-                                        </div>
+                                        <span className="setting-label">{t('settings.launchAtLogin')}</span>
                                         <label className="mac-toggle">
                                             <input
                                                 type="checkbox"
