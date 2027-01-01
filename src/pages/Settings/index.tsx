@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type {
@@ -104,6 +105,7 @@ function Settings() {
     const [agentsError, setAgentsError] = useState(false);
     const [actionError, setActionError] = useState(false);
     const [settings, setSettings] = useState<AppSettings | null>(null);
+    const [launchAtLogin, setLaunchAtLogin] = useState(false);
     const [agents, setAgents] = useState<AgentInfo[]>([]);
     const [platformInfo, setPlatformInfo] = useState<PlatformInfo | null>(null);
     const [confirmAction, setConfirmAction] = useState<string | null>(null);
@@ -134,6 +136,18 @@ function Settings() {
     }, [i18n]);
 
     /**
+     * 读取系统当前开机启动状态，避免只依赖界面本地开关
+     */
+    const loadLaunchAtLogin = useCallback(async () => {
+        try {
+            const enabled = await invoke<boolean>('get_launch_at_login');
+            setLaunchAtLogin(enabled);
+        } catch {
+            setLaunchAtLogin(false);
+        }
+    }, []);
+
+    /**
      * 读取本地 Agent 列表并区分加载、空列表和失败，无参数和返回值
      */
     const loadAgents = useCallback(async () => {
@@ -152,13 +166,29 @@ function Settings() {
     useEffect(() => {
         loadSettings();
         loadAgents();
+        loadLaunchAtLogin();
 
         getPlatformInfo()
             .then(setPlatformInfo)
             .catch(() => {
                 // 忽略
             });
-    }, [loadSettings, loadAgents]);
+    }, [loadSettings, loadAgents, loadLaunchAtLogin]);
+
+    useEffect(() => {
+        let disposed = false;
+        const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+            // 用户可能在系统设置里改过登录项，窗口重新获得焦点时回读真实状态
+            if (!disposed && focused) {
+                void loadLaunchAtLogin();
+            }
+        });
+
+        return () => {
+            disposed = true;
+            unlisten.then((fn) => fn()).catch(() => {});
+        };
+    }, [loadLaunchAtLogin]);
 
     /**
      * 执行设置操作并提供忙碌与失败反馈，参数为异步操作，无返回值
@@ -182,6 +212,16 @@ function Settings() {
         await runSettingsAction(async () => {
             await invoke('update_settings', { key, value });
             await loadSettings();
+        });
+    };
+
+    /**
+     * 切换开机启动并立即回读系统状态，失败时沿用设置页错误反馈
+     */
+    const handleToggleLaunchAtLogin = async (): Promise<void> => {
+        await runSettingsAction(async () => {
+            const enabled = await invoke<boolean>('set_launch_at_login', { enabled: !launchAtLogin });
+            setLaunchAtLogin(enabled);
         });
     };
 
@@ -371,6 +411,21 @@ function Settings() {
                                                 </button>
                                             ))}
                                         </div>
+                                    </div>
+                                    <div className="setting-row">
+                                        <div className="setting-copy">
+                                            <span className="setting-label">{t('settings.launchAtLogin')}</span>
+                                            <span className="setting-hint">{t('settings.launchAtLoginHint')}</span>
+                                        </div>
+                                        <label className="mac-toggle">
+                                            <input
+                                                type="checkbox"
+                                                aria-label={t('settings.launchAtLogin')}
+                                                checked={launchAtLogin}
+                                                onChange={() => { void handleToggleLaunchAtLogin(); }}
+                                            />
+                                            <span className="mac-toggle-slider" />
+                                        </label>
                                     </div>
                                 </div>
                             )}

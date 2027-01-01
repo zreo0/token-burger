@@ -660,6 +660,18 @@ pub fn update_settings(
     Ok(())
 }
 
+/// 读取系统当前的开机启动状态
+#[tauri::command]
+pub fn get_launch_at_login(app: AppHandle) -> Result<bool, String> {
+    crate::autostart::read_launch_at_login(&app)
+}
+
+/// 立即启用或关闭开机启动，并返回系统回读结果
+#[tauri::command]
+pub fn set_launch_at_login(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    crate::autostart::write_launch_at_login(&app, enabled)
+}
+
 #[tauri::command]
 pub fn close_behavior_tip(state: State<AppState>) -> Result<(), String> {
     state.behavior.close_current();

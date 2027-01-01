@@ -1,5 +1,6 @@
 mod account_usage;
 mod adapters;
+mod autostart;
 mod behavior;
 mod commands;
 mod db;
@@ -214,6 +215,14 @@ pub fn run() {
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin({
+            // macOS 使用登录项，便于与系统设置中的开机启动状态保持一致
+            let builder = tauri_plugin_autostart::Builder::new();
+            #[cfg(target_os = "macos")]
+            let builder =
+                builder.macos_launcher(tauri_plugin_autostart::MacosLauncher::AppleScript);
+            builder.build()
+        })
         .setup(|app| {
             // 初始化数据库
             let db_path = db::get_db_path(app.handle());
@@ -432,6 +441,8 @@ pub fn run() {
             commands::clear_data,
             commands::get_settings,
             commands::update_settings,
+            commands::get_launch_at_login,
+            commands::set_launch_at_login,
             commands::get_pricing,
             commands::ensure_pricing_fresh,
             commands::reload_pricing,
