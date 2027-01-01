@@ -21,6 +21,12 @@ vi.mock('@tauri-apps/plugin-opener', () => ({
     openUrl: vi.fn(),
 }));
 
+vi.mock('@tauri-apps/api/window', () => ({
+    getCurrentWindow: () => ({
+        onFocusChanged: vi.fn(() => Promise.resolve(() => {})),
+    }),
+}));
+
 vi.mock('../../../utils/platform', () => ({
     getPlatformInfo: vi.fn(() => Promise.resolve({ platform: 'macos', display_name: 'macOS' })),
 }));
@@ -130,6 +136,7 @@ describe('Settings 菜单栏额度显示', () => {
         vi.mocked(invoke).mockImplementation(async (command, args) => {
             if (command === 'get_settings') return currentSettings;
             if (command === 'get_agent_list') return [];
+            if (command === 'get_launch_at_login') return false;
             if (command === 'update_settings') {
                 const payload = args as { key: string; value: string };
                 if (payload.key === 'menu_bar_quota_mode') {

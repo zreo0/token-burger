@@ -58,6 +58,7 @@
         "themeMuted": "Muted",
         "themeVivid": "Vivid",
         "watchMode": "Watch Mode",
+        "launchAtLogin": "Launch at Login",
         "menuBarQuotaMode": "Menu bar quota",
         "menuBarQuotaModeHint": "Only affects the quota percentage shown in the menu bar",
         "used": "Used",
@@ -110,7 +111,7 @@
         "clearAllHint": "Remove all local usage records. This cannot be undone.",
         "appUpdates": "App updates",
         "descriptions": {
-            "general": "Language, burger colors, and data monitoring",
+            "general": "Language, burger colors, launch at login, and data monitoring",
             "agents": "Choose the local agents to include in token usage",
             "usage": "Manage account quota tracking and menu bar visibility",
             "alerts": "Get a quiet notification when an agent needs your attention",
